@@ -136,6 +136,7 @@ body.quick header h1::after{content:"　快速收藏";font-size:14px;font-weight
   <h2 style="margin:8px 0">已收藏！</h2>
   <div class="hint" id="doneInfo"></div>
   <button class="btn" id="doneClose">完成，回到 IG</button>
+  <button class="btn ghost" id="doneEdit" style="display:none">現在就分類</button>
   <button class="btn ghost" id="doneList">查看我的收藏</button>
 </section>
 
@@ -143,6 +144,7 @@ body.quick header h1::after{content:"　快速收藏";font-size:14px;font-weight
 <section id="tab-list" style="display:none">
   <div class="toolbar"><input id="q" placeholder="🔍 搜尋標題、地點、備註"></div>
   <div class="chips" id="filterCats" style="margin-bottom:12px"></div>
+  <div id="inboxBanner" style="display:none;background:#fff4e6;color:#d9480f;border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:14px;font-weight:600"></div>
   <div id="listBox"></div>
 </section>
 
@@ -163,6 +165,9 @@ body.quick header h1::after{content:"　快速收藏";font-size:14px;font-weight
       <li>跳出小頁面，選分類、縣市後按儲存，再按「完成」就回到 IG。</li>
     </ol>
     <div class="hint">第一次分享後，Android 通常會把 IG記錄器 排到分享選單前面。</div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:15px;color:var(--ink);margin-top:12px">
+      <input type="checkbox" id="optInstant" style="width:auto">分享時直接儲存，不跳出表單（先放「📥 待分類」，有空再整理）
+    </label>
   </div>
   <div class="panel">
     <b>🏷️ 管理分類</b>
@@ -299,7 +304,7 @@ $("#saveBtn").onclick=async()=>{
   }
   try{
     const wasEdit=!!editingId; await putItem(it); resetForm();
-    if(quick){ $("#tab-add").style.display="none"; $("#doneInfo").textContent=`${it.cat}${locText(it)?"・📍"+locText(it):""}`; $("#doneBox").style.display="block"; }
+    if(quick){ lastSavedId=null; showDone("已收藏！",`${it.cat}${locText(it)?"・📍"+locText(it):""}`); }
     else toast(wasEdit?"已更新":"已儲存 ✓");
   }catch(e){ toast("儲存失敗：手機空間可能不足"); }
 };
@@ -332,6 +337,9 @@ function render(){
   let list=items.slice().sort((a,b)=>(b.created||0)-(a.created||0));
   if(filterCat!=="全部") list=list.filter(x=>x.cat===filterCat);
   if(q) list=list.filter(x=>[x.title,x.note,x.cat,locText(x),x.url].join(" ").toLowerCase().includes(q));
+  const inboxN=items.filter(x=>x.cat==="📥 待分類").length, bn=$("#inboxBanner");
+  bn.style.display=inboxN&&filterCat!=="📥 待分類"?"block":"none";
+  bn.textContent=`📥 有 ${inboxN} 則待分類，點這裡整理 ›`;
   $("#listBox").innerHTML=list.length?list.map(cardHTML).join(""):`<div class="empty">${items.length?"沒有符合的結果":"還沒有收藏，先到「＋ 新增」貼上第一個 IG 連結吧！"}</div>`;
 
   let ml=items.filter(x=>x.area);
@@ -357,6 +365,7 @@ function showTab(t){
 }
 $(".tabs").addEventListener("click",e=>{const b=e.target.closest("[data-tab]");if(b)showTab(b.dataset.tab)});
 $("#q").addEventListener("input",render);
+$("#inboxBanner").onclick=()=>{filterCat="📥 待分類";renderCats();render()};
 $("#filterCats").addEventListener("click",e=>{const b=e.target.closest("[data-c]");if(!b)return;filterCat=b.dataset.c;renderCats();render()});
 $("#mapCats").addEventListener("click",e=>{const b=e.target.closest("[data-c]");if(!b)return;mapCat=b.dataset.c;renderCats();render()});
 
@@ -409,21 +418,43 @@ if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch
 if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().catch(()=>{});
 
 /* ---------- 從 IG 分享進來 ---------- */
+const INBOX="📥 待分類";
+const OPT_KEY="igsaver.instant";
+function getInstant(){try{const v=localStorage.getItem(OPT_KEY);return v===null?true:v==="1"}catch(e){return true}}
+$("#optInstant").checked=getInstant();
+$("#optInstant").onchange=e=>{try{localStorage.setItem(OPT_KEY,e.target.checked?"1":"0")}catch(err){};toast(e.target.checked?"已開啟：分享直接儲存":"已關閉：分享會跳出表單")};
+let lastSavedId=null;
+
 function handleShare(){
   const p=new URLSearchParams(location.search);
   const raw=[p.get("url"),p.get("text"),p.get("title")].filter(Boolean).join(" ");
   if(!raw) return false;
   history.replaceState(null,"",location.pathname);
   quick=true; document.body.classList.add("quick"); showTabQuick();
-  $("#f-url").value=raw; $("#f-url").dispatchEvent(new Event("input"));
   const r=parseIG(raw);
-  // IG 分享的文字若除了網址還有內容，拿來當標題
   const extra=[p.get("text"),p.get("title")].filter(Boolean).join(" ").replace(/https?:\/\/\S+/g,"").trim();
-  if(r) $("#f-url").value=r.url;
+
+  if(getInstant() && r){
+    const dup=items.find(x=>x.url===r.url);
+    if(dup){ lastSavedId=dup.id; showDone("這則之前已經收藏過了",`${dup.title||"未命名"}・${dup.cat}`); return true; }
+    if(!cats.find(c=>c.name===INBOX)){ cats.unshift({name:INBOX,loc:false}); renderCats(); }
+    const it={id:uid(),url:r.url,kind:r.kind,title:extra.slice(0,80),note:"",cat:INBOX,area:"",city:"",country:"",intlcity:"",spot:"",created:Date.now()};
+    putItem(it); lastSavedId=it.id;
+    showDone("已收藏！",`放在「${INBOX}」，有空再到清單整理`);
+    return true;
+  }
+  $("#f-url").value=r?r.url:raw; $("#f-url").dispatchEvent(new Event("input"));
   if(extra) $("#f-title").value=extra.slice(0,80);
   setTimeout(()=>$("#f-title").focus(),300);
   return true;
 }
+function showDone(title,info){
+  $("#tab-add").style.display="none";
+  $("#doneBox h2").textContent=title; $("#doneInfo").textContent=info;
+  $("#doneEdit").style.display=lastSavedId?"block":"none";
+  $("#doneBox").style.display="block";
+}
+$("#doneEdit").onclick=()=>{const id=lastSavedId;showTab("list");const b=document.querySelector(`[data-edit="${id}"]`);if(b)b.click()};
 function showTabQuick(){["add","list","map","more"].forEach(n=>$("#tab-"+n).style.display=n==="add"?"":"none")}
 $("#doneClose").onclick=()=>{window.close();setTimeout(()=>{showTab("add");toast("可以按手機的返回鍵回到 IG")},300)};
 $("#doneList").onclick=()=>showTab("list");
