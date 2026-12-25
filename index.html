@@ -60,6 +60,8 @@ details.region summary{padding:11px 0;font-weight:600;list-style:none;display:fl
 details.region summary::-webkit-details-marker{display:none}
 details.region[open]{padding-bottom:6px}
 details.region .card{border-color:#f3ece9}
+details.region details.region{border-color:#f3ece9;background:#fffaf8}
+details.region .sublabel{font-size:12px;color:var(--sub);font-weight:400;margin-left:6px}
 .empty{text-align:center;color:var(--sub);padding:30px 10px;font-size:14px}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;align-items:flex-end;justify-content:center;z-index:20}
 .modal.show{display:flex}
@@ -111,11 +113,17 @@ body.quick header h1::after{content:"　快速收藏";font-size:14px;font-weight
       <div id="tw-fields">
         <label>縣市</label>
         <select id="f-city"></select>
+        <label>區域（同區域的縣市會整合在一起，可自己改，例：南部、台南高雄）</label>
+        <input id="f-region" list="regions" placeholder="選縣市後自動帶入">
+        <datalist id="regions"></datalist>
       </div>
       <div id="intl-fields" style="display:none">
         <label>國家</label>
         <input id="f-country" list="countries" placeholder="例：日本">
         <datalist id="countries"></datalist>
+        <label>縣 / 省 / 州（同一個縣的城市會整合在一起，例：大阪府、北海道）</label>
+        <input id="f-pref" list="prefs" placeholder="例：京都府">
+        <datalist id="prefs"></datalist>
         <label>城市（選填）</label>
         <input id="f-intlcity" placeholder="例：京都">
       </div>
@@ -205,6 +213,12 @@ body.quick header h1::after{content:"　快速收藏";font-size:14px;font-weight
 
 <script>
 const CITIES=["基隆市","台北市","新北市","桃園市","新竹市","新竹縣","苗栗縣","台中市","彰化縣","南投縣","雲林縣","嘉義市","嘉義縣","台南市","高雄市","屏東縣","宜蘭縣","花蓮縣","台東縣","澎湖縣","金門縣","連江縣"];
+const TW_REGION={"基隆市":"北部","台北市":"北部","新北市":"北部","桃園市":"北部","新竹市":"北部","新竹縣":"北部","宜蘭縣":"北部",
+  "苗栗縣":"中部","台中市":"中部","彰化縣":"中部","南投縣":"中部","雲林縣":"中部",
+  "嘉義市":"南部","嘉義縣":"南部","台南市":"南部","高雄市":"南部","屏東縣":"南部",
+  "花蓮縣":"東部","台東縣":"東部","澎湖縣":"離島","金門縣":"離島","連江縣":"離島"};
+const REGION_ORDER=["北部","中部","南部","東部","離島"];
+function twRegion(it){return (it.region||"").trim()||TW_REGION[it.city]||"未填縣市"}
 const COUNTRIES=["日本","韓國","泰國","越南","新加坡","馬來西亞","印尼","菲律賓","香港","澳門","中國","美國","加拿大","澳洲","紐西蘭","英國","法國","義大利","西班牙","德國","瑞士","土耳其","杜拜","其他"];
 const DEFAULT_CATS=[
   {name:"🏞️ 遊玩景點",loc:true},{name:"🍜 美食",loc:true},{name:"🏨 住宿",loc:true},
@@ -269,6 +283,17 @@ function setArea(a){curArea=a;document.querySelectorAll("#f-area button").forEac
 $("#f-city").innerHTML=`<option value="">— 請選擇 —</option>`+CITIES.map(c=>`<option>${c}</option>`).join("");
 $("#countries").innerHTML=COUNTRIES.map(c=>`<option value="${c}">`).join("");
 
+let regionAuto=true;
+$("#f-region").addEventListener("input",()=>{regionAuto=!$("#f-region").value.trim()});
+$("#f-city").addEventListener("change",()=>{if(regionAuto||!$("#f-region").value.trim()){$("#f-region").value=TW_REGION[$("#f-city").value]||"";regionAuto=true}});
+function refreshLists(){
+  const regs=[...new Set([...REGION_ORDER,...items.map(x=>x.region).filter(Boolean)])];
+  $("#regions").innerHTML=regs.map(r=>`<option value="${esc(r)}">`).join("");
+  const c=$("#f-country").value.trim();
+  const prefs=[...new Set(items.filter(x=>x.area==="intl"&&(!c||x.country===c)).map(x=>x.pref).filter(Boolean))];
+  $("#prefs").innerHTML=prefs.map(r=>`<option value="${esc(r)}">`).join("");
+}
+$("#f-country").addEventListener("input",refreshLists);
 $("#f-url").addEventListener("input",e=>{
   const r=parseIG(e.target.value), info=$("#urlinfo");
   if(!e.target.value.trim()){info.textContent="";return}
@@ -281,8 +306,8 @@ $("#f-cats").addEventListener("click",e=>{const b=e.target.closest("[data-c]");i
 $("#f-area").addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(b)setArea(b.dataset.v)});
 
 function resetForm(){
-  editingId=null;["#f-url","#f-title","#f-country","#f-intlcity","#f-spot","#f-note"].forEach(s=>$(s).value="");
-  $("#f-city").value="";$("#urlinfo").textContent="";setArea("tw");
+  editingId=null;["#f-url","#f-title","#f-country","#f-pref","#f-intlcity","#f-spot","#f-note","#f-region"].forEach(s=>$(s).value="");
+  $("#f-city").value="";regionAuto=true;$("#urlinfo").textContent="";setArea("tw");
   $("#saveBtn").textContent="儲存";$("#cancelEdit").style.display="none";
 }
 $("#cancelEdit").onclick=()=>{resetForm();showTab("list")};
@@ -294,13 +319,13 @@ $("#saveBtn").onclick=async()=>{
   const it={
     id:editingId||uid(), url:r.url, kind:r.kind,
     title:$("#f-title").value.trim(), note:$("#f-note").value.trim(),
-    cat:curCat, area:c.loc?curArea:"", city:"", country:"", intlcity:"", spot:"",
+    cat:curCat, area:c.loc?curArea:"", city:"", country:"", intlcity:"", spot:"", region:"", pref:"",
     created:editingId?(items.find(x=>x.id===editingId)?.created||Date.now()):Date.now()
   };
   if(c.loc){
     it.spot=$("#f-spot").value.trim();
-    if(curArea==="tw") it.city=$("#f-city").value;
-    else { it.country=$("#f-country").value.trim(); it.intlcity=$("#f-intlcity").value.trim(); }
+    if(curArea==="tw"){ it.city=$("#f-city").value; it.region=$("#f-region").value.trim(); }
+    else { it.country=$("#f-country").value.trim(); it.pref=$("#f-pref").value.trim(); it.intlcity=$("#f-intlcity").value.trim(); }
   }
   try{
     const wasEdit=!!editingId; await putItem(it); resetForm();
@@ -313,7 +338,7 @@ $("#saveBtn").onclick=async()=>{
 function locText(it){
   if(!it.area) return "";
   if(it.area==="tw") return [it.city,it.spot].filter(Boolean).join("・")||"台灣（未填縣市）";
-  return [it.country,it.intlcity,it.spot].filter(Boolean).join("・")||"國外（未填國家）";
+  return [it.country,it.pref,it.intlcity,it.spot].filter(Boolean).join("・")||"國外（未填國家）";
 }
 function cardHTML(it){
   const loc=locText(it);
@@ -331,6 +356,7 @@ function cardHTML(it){
     </div></div>`;
 }
 function render(){
+  refreshLists();
   const tw=items.filter(x=>x.area==="tw").length, intl=items.filter(x=>x.area==="intl").length;
   $("#stat").textContent=`共 ${items.length} 則・台灣 ${tw}・國外 ${intl}`;
   const q=$("#q").value.trim().toLowerCase();
@@ -345,14 +371,27 @@ function render(){
   let ml=items.filter(x=>x.area);
   if(mapCat!=="全部") ml=ml.filter(x=>x.cat===mapCat);
   const groupBy=(arr,key)=>{const g={};arr.forEach(x=>{const k=key(x);(g[k]=g[k]||[]).push(x)});return g};
-  const block=(title,g,order)=>{
-    const keys=Object.keys(g).sort((a,b)=>{const ia=order.indexOf(a),ib=order.indexOf(b);return (ia<0?999:ia)-(ib<0?999:ib)||a.localeCompare(b,"zh-Hant")});
-    if(!keys.length) return "";
-    return `<div class="group"><h2>${title}<span class="n">${keys.length} 個地區</span></h2>`+
-      keys.map(k=>`<details class="region"><summary><span>${esc(k)}</span><span class="n" style="color:var(--sub);font-weight:400">${g[k].length} 則 ›</span></summary>${g[k].sort((a,b)=>(b.created||0)-(a.created||0)).map(cardHTML).join("")}</details>`).join("")+`</div>`;
+  const byNew=(x,y)=>(y.created||0)-(x.created||0);
+  const sortKeys=(keys,order,last)=>keys.sort((a,b)=>{
+    const ia=a===last?1e4:(order.indexOf(a)<0?999:order.indexOf(a)), ib=b===last?1e4:(order.indexOf(b)<0?999:order.indexOf(b));
+    return ia-ib||a.localeCompare(b,"zh-Hant")});
+  const det=(label,count,inner,sub)=>`<details class="region"><summary><span>${esc(label)}${sub?`<span class="sublabel">${esc(sub)}</span>`:""}</span><span class="n" style="color:var(--sub);font-weight:400">${count} 則 ›</span></summary>${inner}</details>`;
+  // 第二層：只有一個子分組時直接列卡片，避免多點一次
+  const level2=(arr,key,order,last)=>{
+    const g=groupBy(arr,key), ks=sortKeys(Object.keys(g),order,last);
+    if(ks.length===1) return arr.sort(byNew).map(cardHTML).join("");
+    return ks.map(k=>det(k,g[k].length,g[k].sort(byNew).map(cardHTML).join(""))).join("");
   };
-  const html=block("🇹🇼 台灣（依縣市）",groupBy(ml.filter(x=>x.area==="tw"),x=>x.city||"未填縣市"),CITIES)+
-             block("🌏 國外（依國家）",groupBy(ml.filter(x=>x.area==="intl"),x=>x.country||"未填國家"),COUNTRIES);
+  const block=(title,arr,key1,order1,last1,key2,order2,last2)=>{
+    if(!arr.length) return "";
+    const g=groupBy(arr,key1), ks=sortKeys(Object.keys(g),order1,last1);
+    return `<div class="group"><h2>${title}<span class="n">${ks.length} 個地區</span></h2>`+
+      ks.map(k=>{const subs=[...new Set(g[k].map(key2))];
+        return det(k,g[k].length,level2(g[k],key2,order2,last2),subs.length>1?subs.slice(0,4).join("、")+(subs.length>4?"…":""):"")}).join("")+`</div>`;
+  };
+  const twArr=ml.filter(x=>x.area==="tw"), inArr=ml.filter(x=>x.area==="intl");
+  const html=block("🇹🇼 台灣（區域 › 縣市）",twArr,twRegion,REGION_ORDER,"未填縣市",x=>x.city||"未填縣市",CITIES,"未填縣市")+
+             block("🌏 國外（國家 › 縣/州）",inArr,x=>x.country||"未填國家",COUNTRIES,"未填國家",x=>x.pref||"其他地區",[],"其他地區");
   $("#mapBox").innerHTML=html||`<div class="empty">還沒有帶地點的收藏。<br>新增時選「遊玩景點／美食／住宿」並填縣市或國家，就會整理在這裡。</div>`;
 }
 
@@ -377,7 +416,8 @@ document.addEventListener("click",async e=>{
     const it=items.find(x=>x.id===ed.dataset.edit);if(!it)return;
     editingId=it.id;$("#f-url").value=it.url;$("#f-title").value=it.title||"";$("#f-note").value=it.note||"";
     curCat=it.cat;renderCats();setArea(it.area||"tw");$("#f-city").value=it.city||"";
-    $("#f-country").value=it.country||"";$("#f-intlcity").value=it.intlcity||"";$("#f-spot").value=it.spot||"";
+    $("#f-country").value=it.country||"";$("#f-pref").value=it.pref||"";$("#f-intlcity").value=it.intlcity||"";
+    $("#f-region").value=it.region||TW_REGION[it.city]||"";regionAuto=!it.region;refreshLists();$("#f-spot").value=it.spot||"";
     $("#saveBtn").textContent="更新";$("#cancelEdit").style.display="";$("#urlinfo").textContent="";showTab("add");
   }
   if(dl){const it=items.find(x=>x.id===dl.dataset.del);pendingDel=it.id;$("#confirmText").textContent=`刪除「${it.title||"未命名"}」？`;$("#confirmModal").classList.add("show")}
